@@ -4,7 +4,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const auth = require("./auth");
-const { snapshot, backupBeforeChange, restoreSnapshot } = require("./backups");
+const { snapshot, backupBeforeChange, restoreSnapshot, storageStats } = require("./backups");
 const fs = require("node:fs");
 const path = require("node:path");
 const { URL } = require("node:url");
@@ -328,6 +328,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/backup' && method === 'GET') {
       if (role !== 'admin') return sendJson(res, 403, { ok: false, message: 'Solo el administrador puede respaldar.' });
       return sendJson(res, 200, snapshot());
+    }
+    if (pathname === '/api/storage' && method === 'GET') {
+      if (role !== 'admin') return sendJson(res, 403, { ok: false, message: 'Solo el administrador puede consultar almacenamiento.' });
+      return sendJson(res, 200, { ok: true, ...storageStats() });
     }
     if (pathname === '/api/restore' && method === 'POST') {
       if (role !== 'admin') return sendJson(res, 403, { ok: false, message: 'Solo el administrador puede restaurar.' });
