@@ -983,7 +983,141 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // 15. Exportación Excel (.xlsx), CSV (.csv), TSV (.tsv) y JSON (.json) de cualquier hoja
+    // 15. Exportación Excel de Corte Contabilidad (Porta Titular/Adicional + Fibra estilo angel.xlsx)
+    if (method === "GET" && pathname === "/api/export-corte.xls") {
+      const supFilter = (urlObj.searchParams.get("supervisor") || "").trim();
+      const mesFilter = urlObj.searchParams.get("mes") ?? "";
+      const anioFilter = urlObj.searchParams.get("anio") ?? "";
+      const compMap = new Map(getAllCompanies().map((c) => [c.slug, c]));
+      let sql = "SELECT * FROM sales WHERE (lower(estado) LIKE '%instalad%' OR lower(estado) LIKE '%portad%')";
+      const p = [];
+      if (supFilter) { sql += " AND lower(supervisor) = lower(?)"; p.push(supFilter); }
+      if (anioFilter !== "" && anioFilter !== "all") { sql += " AND anio = ?"; p.push(Number(anioFilter)); }
+      if (mesFilter !== "" && mesFilter !== "all") { sql += " AND mes = ?"; p.push(Number(mesFilter)); }
+      sql += " ORDER BY company_slug ASC, id ASC";
+      const rows = db.prepare(sql).all(...p);
+
+      const escX = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const cleanDigits = (x) => { const d = String(x || "").replace(/\D/g, ""); return d.length > 9 && d.startsWith("56") ? d.slice(2) : d; };
+      const cleanRut = (r) => String(r || "").replace(/[^0-9kK]/g, "").toUpperCase();
+
+      const seenPhones = new Set();
+      const seenRutTit = new Set();
+      const seenFibra = new Set();
+      const fibraRutCount = new Map();
+      for (const r of rows) {
+        const c = compMap.get(r.company_slug);
+        const isMov = c?.tipo_categoria === "movil" || r.company_slug.includes("movil");
+        if (!isMov) {
+          const rn = cleanRut(r.rut);
+          if (rn) fibraRutCount.set(rn, (fibraRutCount.get(rn) || 0) + 1);
+        }
+      }
+
+      const portaXml = [];
+      const fibraXml = [];
+      let pIdx = 0, fIdx = 0;
+
+      for (const r of rows) {
+        const c = compMap.get(r.company_slug);
+        const isMov = c?.tipo_categoria === "movil" || r.company_slug.includes("movil");
+        if (isMov) {
+          const phones = [];
+          for (const part of `${r.numero_principal || r.telefono || ""}|${r.adicional || ""}`.split(/[\|,\/\s]+/)) {
+            const dg = cleanDigits(part.replace(/\(.*\)/g, ""));
+            if (dg.length >= 8 && !phones.includes(dg)) phones.push(dg);
+          }
+          if (!phones.length && (r.numero_principal || r.telefono)) phones.push(String(r.numero_principal || r.telefono));
+          const rn = cleanRut(r.rut) || `row_${r.id}`;
+          for (const ph of phones) {
+            pIdx++;
+            const phKey = `${r.company_slug}|${ph}`;
+            let rol = "TITULAR", st = "sOk", stD = "sDate";
+            if (seenPhones.has(phKey)) { rol = "DUPLICADO"; st = "sRed"; stD = "sRed"; }
+            else {
+              seenPhones.add(phKey);
+              const rk = `${r.company_slug}|${rn}`;
+              if (!seenRutTit.has(rk)) { seenRutTit.add(rk); rol = "TITULAR"; }
+              else { rol = "ADICIONAL"; }
+            }
+            portaXml.push(`<Row>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">porta</Data></Cell>
+              <Cell ss:StyleID="${stD}"><Data ss:Type="Number">${pIdx}</Data></Cell>
+              <Cell ss:StyleID="${stD}"><Data ss:Type="String">${escX(r.fecha)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.ejecutivo)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.comuna)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.direccion)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.nombre_cliente)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.rut)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.correo)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.servicio)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(ph)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${rol}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.id_orden)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.observacion || r.fecha_instalacion)}</Data></Cell>
+              <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.supervisor)}</Data></Cell>
+            </Row>`);
+          }
+        } else {
+          fIdx++;
+          const rn = cleanRut(r.rut);
+          const addrN = String(r.direccion_limpia || r.direccion || r.id_orden || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          const exKey = `${r.company_slug}|${rn}|${addrN}`;
+          let st = "sOk", stD = "sDate", note = "VÁLIDA";
+          if (rn && seenFibra.has(exKey)) { st = "sRed"; stD = "sRed"; note = "DUPLICADO"; }
+          else {
+            if (rn) seenFibra.add(exKey);
+            if (rn && (fibraRutCount.get(rn) || 0) > 1) { st = "sWarn"; stD = "sWarn"; note = "MISMO RUT / OTRA DIR"; }
+          }
+          const tag = r.company_slug.includes("entel") ? "entel" : (r.company_slug.includes("movistar") ? "movistar" : (c?.hoja || r.company_slug));
+          fibraXml.push(`<Row>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(tag)}</Data></Cell>
+            <Cell ss:StyleID="${stD}"><Data ss:Type="Number">${fIdx}</Data></Cell>
+            <Cell ss:StyleID="${stD}"><Data ss:Type="String">${escX(r.fecha)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.ejecutivo)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.comuna)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.direccion)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.nombre_cliente)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.rut)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(cleanDigits(r.numero_principal || r.telefono) || r.telefono)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.servicio)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.id_orden)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.fecha_instalacion)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.observacion)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${escX(r.supervisor)}</Data></Cell>
+            <Cell ss:StyleID="${st}"><Data ss:Type="String">${note}</Data></Cell>
+          </Row>`);
+        }
+      }
+
+      const xml = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>
+      <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+       <Styles>
+        <Style ss:ID="sHdr"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/></Style>
+        <Style ss:ID="sOk"><Interior ss:Color="#EBF7EE" ss:Pattern="Solid"/></Style>
+        <Style ss:ID="sDate"><Interior ss:Color="#E2F4E7" ss:Pattern="Solid"/></Style>
+        <Style ss:ID="sWarn"><Interior ss:Color="#FEF3C7" ss:Pattern="Solid"/><Font ss:Bold="1" ss:Color="#78350F"/></Style>
+        <Style ss:ID="sRed"><Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/><Font ss:Bold="1" ss:Color="#991B1B"/></Style>
+       </Styles>
+       <Worksheet ss:Name="Hoja1"><Table>
+        ${portaXml.length ? `<Row>
+          <Cell ss:StyleID="sHdr"><Data ss:Type="String">Tipo</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">N°</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Fecha</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Ejecutivo</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Comuna</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Dirección</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Cliente</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">RUT</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Correo</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Plan</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Teléfono</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Titular/Adicional</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Orden</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Portado</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Supervisor</Data></Cell>
+        </Row>${portaXml.join("")}<Row></Row>` : ""}
+        ${fibraXml.length ? `<Row>
+          <Cell ss:StyleID="sHdr"><Data ss:Type="String">Tipo</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">N°</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Fecha</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Ejecutivo</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Comuna</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Dirección</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Cliente</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">RUT</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Teléfono</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Servicio</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Orden</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Instalación</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Obs</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Supervisor</Data></Cell><Cell ss:StyleID="sHdr"><Data ss:Type="String">Revisión</Data></Cell>
+        </Row>${fibraXml.join("")}` : ""}
+       </Table></Worksheet></Workbook>`;
+
+      res.writeHead(200, {
+        ...CORS_HEADERS,
+        "Content-Type": "application/vnd.ms-excel; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="Corte_Contabilidad_Porta_y_Fibra.xls"',
+      });
+      res.end(xml);
+      return;
+    }
+
+    // 15b. Exportación Excel (.xlsx), CSV (.csv), TSV (.tsv) y JSON (.json) de cualquier hoja
     const matchExport = pathname.match(/^\/api\/export\/([a-z0-9\-]+)\.(xlsx|csv|tsv|json)$/);
     if (method === "GET" && matchExport) {
       const slug = matchExport[1];

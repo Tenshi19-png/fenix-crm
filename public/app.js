@@ -2841,8 +2841,7 @@ document.addEventListener("click", (e) => {
 async function exportActiveSheet(format = "xlsx") {
   const menu = document.getElementById("exportMenu");
   if (menu) menu.classList.add("hidden");
-  if (!state.activeCompanySlug) return;
-  const ext = ["xlsx", "csv", "tsv", "json"].includes(format) ? format : "xlsx";
+  if (!state.activeCompanySlug && format !== "corte") return;
   const qs = new URLSearchParams();
   if (state.supervisorFiltro) qs.set("supervisor", state.supervisorFiltro);
   if (state.vista === "moviles") qs.set("vista", "moviles");
@@ -2851,6 +2850,22 @@ async function exportActiveSheet(format = "xlsx") {
       const el = document.getElementById(id);
       if (el) qs.set(key, el.value);
     }
+    if (format === "corte") {
+      const resp = await fetch(apiUrl(`/api/export-corte.xls?${qs.toString()}`), { headers: requestHeaders() });
+      if (!resp.ok) throw new Error("No se pudo exportar el Excel de Corte.");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Corte_Contabilidad_${state.supervisorFiltro ? state.supervisorFiltro.replace(/\s+/g, "_") + "_" : ""}Porta_y_Fibra.xls`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast("Excel de Corte Contabilidad descargado");
+      return;
+    }
+    const ext = ["xlsx", "csv", "tsv", "json"].includes(format) ? format : "xlsx";
     const resp = await fetch(apiUrl(`/api/export/${state.activeCompanySlug}.${ext}?${qs.toString()}`), { headers: requestHeaders() });
     if (!resp.ok) throw new Error('No se pudo exportar esta hoja.');
     const blob = await resp.blob();

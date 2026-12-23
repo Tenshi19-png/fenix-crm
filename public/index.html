@@ -457,7 +457,10 @@
               </button>
               <div class="export-menu hidden" id="exportMenu">
                 <button type="button" class="export-menu-item export-menu-primary" onclick="window.app.exportActiveSheet('xlsx')">
-                  📗 Excel (.xlsx) <span class="export-badge">Recomendado</span>
+                  📗 Excel de esta Hoja (.xlsx) <span class="export-badge">Recomendado</span>
+                </button>
+                <button type="button" class="export-menu-item" onclick="window.app.exportActiveSheet('corte')">
+                  📊 Excel Corte Contabilidad (Porta + Fibra .xls)
                 </button>
                 <button type="button" class="export-menu-item" onclick="window.app.exportActiveSheet('csv')">
                   📄 CSV (.csv)
