@@ -72,7 +72,11 @@ function broadcastEvent(type, payload = {}) {
   }
 }
 
-const N8N_WEBHOOK_URL = process.env.N8N_WEBHOOK_URL || "https://bot-n8n.7lshe4.easypanel.host/webhook/web";
+const RAW_N8N_WEBHOOK_URL = process.env.N8N_WEBHOOK_URL || "";
+const N8N_WEBHOOK_URL =
+  !RAW_N8N_WEBHOOK_URL || RAW_N8N_WEBHOOK_URL.includes("bot-n8n.7lshe4.easypanel.host")
+    ? "https://servidor-oficina.tail20b0a3.ts.net/webhook/web"
+    : RAW_N8N_WEBHOOK_URL;
 
 function notificarN8n(sale, company, rawBody = {}) {
   if (!N8N_WEBHOOK_URL || process.env.FENIX_IS_TEST === "1") return;
