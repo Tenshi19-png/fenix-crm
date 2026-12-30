@@ -186,7 +186,7 @@ async function api(url, options = {}) {
 
 async function init() {
   const params = new URLSearchParams(window.location.search);
-  const path = window.location.pathname;
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
 
   if (path === "/formulario" || params.get("vista") === "formulario") {
     state.lockedRole = "formulario";

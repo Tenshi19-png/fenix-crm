@@ -276,7 +276,14 @@ const server = http.createServer(async (req, res) => {
     const method = req.method || "GET";
 
     const origin = req.headers.origin;
-    const allowedOrigins = String(process.env.FENIX_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
+    const defaultMirrorOrigins = [
+      'https://fenix-crm-chile.netlify.app',
+      'https://servidor-oficina.tail20b0a3.ts.net:10000',
+    ];
+    const allowedOrigins = [
+      ...defaultMirrorOrigins,
+      ...String(process.env.FENIX_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean),
+    ];
     const isCapacitorOrigin = ['https://localhost', 'http://localhost', 'capacitor://localhost'].includes(origin);
     const isLiveReadOnlyPath = pathname.startsWith('/api/live/') || pathname === '/api/executive/live' || pathname === '/api/health';
     if (origin) {
